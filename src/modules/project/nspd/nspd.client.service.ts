@@ -1,13 +1,12 @@
 // src/modules/project/nspd/nspd.client.service.ts
-// Базовый HTTP-клиент для работы с НСПД (вдохновлено pynspd)
-// Использует Node.js https модуль для обхода self-signed SSL сертификатов
+// Базовый HTTP-клиент для работы с НСПД
 
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as https from 'https';
 import * as http from 'http';
 import { URL } from 'url';
-import { NSPDClientConfig, NSPD_DEFAULT_LAYERS } from './nspd.types';
+import { NSPDClientConfig } from './nspd.types';
 import {
   PynspdServerError,
   BlockedIPError,
@@ -17,9 +16,6 @@ import {
   UnknownResponseError,
 } from './nspd.errors';
 
-/**
- * Генерация случайного User-Agent для обхода блокировки
- */
 function generateUserAgent(): string {
   const browsers = [
     'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36',
@@ -31,32 +27,17 @@ function generateUserAgent(): string {
   return browsers[Math.floor(Math.random() * browsers.length)];
 }
 
-/**
- * Создание HTTPS-агента с отключённой проверкой сертификатов
- */
 function createHttpsAgent(): https.Agent {
-  return new https.Agent({
-    rejectUnauthorized: false,
-  });
+  return new https.Agent({ rejectUnauthorized: false });
 }
 
-/**
- * Задержка перед retry (экспоненциальная с джиттером)
- */
-function sleepWithJitter(
-  attempt: number,
-  baseDelayMs = 1000,
-  maxDelayMs = 30000,
-): Promise<void> {
+function sleepWithJitter(attempt: number, baseDelayMs = 1000, maxDelayMs = 30000): Promise<void> {
   const exponentialDelay = baseDelayMs * 2 ** attempt;
   const jitter = Math.random() * 0.5 + 0.5;
   const delay = Math.min(exponentialDelay * jitter, maxDelayMs);
   return new Promise((resolve) => setTimeout(resolve, delay));
 }
 
-/**
- * Проверяет, является ли ошибка retryable
- */
 function isRetryableError(error: unknown): boolean {
   if (error instanceof PynspdNetworkError) return true;
   if (error instanceof PynspdServerError) return true;
@@ -64,14 +45,7 @@ function isRetryableError(error: unknown): boolean {
   return false;
 }
 
-/**
- * Парсит HTTP-статус и body в соответствующую ошибку
- */
-export function parseHttpError(
-  statusCode: number,
-  responseBody: unknown,
-  requestId?: string,
-): Error {
+export function parseHttpError(statusCode: number, responseBody: unknown, requestId?: string): Error {
   switch (statusCode) {
     case 403:
       return new BlockedIPError(
@@ -114,9 +88,6 @@ export function parseHttpError(
   }
 }
 
-/**
- * HTTP/HTTPS запрос через Node.js модуль (работает с self-signed SSL)
- */
 function httpReq(
   method: 'GET' | 'POST',
   urlStr: string,
@@ -176,9 +147,6 @@ function httpReq(
   });
 }
 
-/**
- * Базовый HTTP-клиент для работы с НСПД.
- */
 @Injectable()
 export class NSPDClientService {
   private readonly logger = new Logger(NSPDClientService.name);
@@ -192,8 +160,7 @@ export class NSPDClientService {
     const retriesRaw = this.configService.get<number>('NSPD_CLIENT_RETRIES');
     const retries = retriesRaw ?? 10;
     const retryOnBlockedIp =
-      this.configService.get<string>('NSPD_CLIENT_RETRY_ON_BLOCKED_IP') ===
-      'true';
+      this.configService.get<string>('NSPD_CLIENT_RETRY_ON_BLOCKED_IP') === 'true';
     const cacheTtlMsRaw = this.configService.get<number>('NSPD_CACHE_TTL_MS');
     const cacheTtlMs = cacheTtlMsRaw ?? 3_600_000;
 
@@ -213,8 +180,6 @@ export class NSPDClientService {
   getBaseUrl(): string {
     return this.config.baseUrl;
   }
-
-  // ==================== Caching ====================
 
   getCache<T = unknown>(key: string): T | null {
     const entry = this.cache.get(key);
@@ -238,8 +203,6 @@ export class NSPDClientService {
   getCacheSize(): number {
     return this.cache.size;
   }
-
-  // ==================== HTTP Request ====================
 
   async get<T = unknown>(
     path: string,
@@ -269,8 +232,8 @@ export class NSPDClientService {
         let status = 0;
         let body: unknown;
         if (error && typeof error === 'object' && 'status' in error) {
-          status = error.status;
-          body = error.body;
+          status = (error as { status: number }).status;
+          body = (error as { body: unknown }).body;
         }
 
         if (!isRetryableError(error)) {
@@ -297,9 +260,12 @@ export class NSPDClientService {
   async post<T = unknown>(
     path: string,
     body: unknown,
-    options?: { retryCount?: number },
+    options?: {
+      retryCount?: number;
+      params?: Record<string, string | number | boolean>;
+    },
   ): Promise<T> {
-    const url = this.buildUrl(path);
+    const url = this.buildUrl(path, options?.params);
     const retryCount = options?.retryCount ?? this.config.retries;
     let lastError: unknown;
 
@@ -312,8 +278,8 @@ export class NSPDClientService {
         let status = 0;
         let bodyResp: unknown;
         if (error && typeof error === 'object' && 'status' in error) {
-          status = error.status;
-          bodyResp = error.body;
+          status = (error as { status: number }).status;
+          bodyResp = (error as { body: unknown }).body;
         }
 
         if (!isRetryableError(error)) {
@@ -337,7 +303,45 @@ export class NSPDClientService {
     );
   }
 
-  // ==================== Internal ====================
+  async fetchRawBuffer(
+    urlStr: string,
+  ): Promise<{ status: number; buffer: Buffer; contentType: string }> {
+    return new Promise((resolve, reject) => {
+      const parsedUrl = new URL(urlStr);
+      const isHttps = parsedUrl.protocol === 'https:';
+      const mod = isHttps ? https : http;
+      const agent = isHttps ? createHttpsAgent() : undefined;
+
+      const options: https.RequestOptions = {
+        hostname: parsedUrl.hostname,
+        port: parsedUrl.port || (isHttps ? 443 : 80),
+        path: parsedUrl.pathname + parsedUrl.search,
+        method: 'GET',
+        agent,
+        timeout: this.config.timeout,
+        headers: this.buildHeaders(),
+      };
+
+      const req = mod.request(options, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(Buffer.from(c)));
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode || 500,
+            buffer: Buffer.concat(chunks),
+            contentType: (res.headers['content-type'] as string) || '',
+          });
+        });
+      });
+
+      req.on('error', reject);
+      req.on('timeout', () => {
+        req.destroy();
+        reject(new Error(`Request timeout after ${this.config.timeout}ms`));
+      });
+      req.end();
+    });
+  }
 
   buildUrl(
     path: string,
@@ -366,7 +370,7 @@ export class NSPDClientService {
       this.buildHeaders(),
       this.config.timeout,
     );
-    return (result as any).body as T;
+    return (result as { body: unknown }).body as T;
   }
 
   private async httpPost<T>(url: string, body: string): Promise<T> {
@@ -381,13 +385,14 @@ export class NSPDClientService {
       },
       this.config.timeout,
     );
-    return (result as any).body as T;
+    return (result as { body: unknown }).body as T;
   }
 
   private buildHeaders(): Record<string, string> {
     return {
       'User-Agent': generateUserAgent(),
       Referer: 'https://nspd.gov.ru/map?thematic=PKK',
+      Origin: 'https://nspd.gov.ru',
       Host: 'nspd.gov.ru',
     };
   }
