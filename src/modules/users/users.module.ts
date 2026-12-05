@@ -7,10 +7,11 @@ import { Permission } from './entities/permission.entity';
 import { Role } from './entities/role.entity';
 import { RolePermissions } from './entities/role-permissions.entity';
 import { UserRoles } from './entities/user-roles.entity';
+import { PermissionsService } from 'src/common/services/permissions.service';
 
 @Module({
-  providers: [UsersService],
-  exports: [UsersService],
+  providers: [UsersService, PermissionsService],
+  exports: [UsersService, PermissionsService],
   imports: [
     TypeOrmModule.forFeature([
       User,

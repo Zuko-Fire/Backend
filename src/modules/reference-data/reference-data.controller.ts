@@ -12,8 +12,11 @@ import {
   ApiOperation,
   ApiResponse,
   ApiBearerAuth,
+  ApiBody,
 } from '@nestjs/swagger';
 import { JwtAuthGuard } from 'src/common/guards/auth/jwt-auth.guard';
+import { RolesGuard } from 'src/common/guards/auth/roles.guard';
+import { Roles } from 'src/common/decorators/auth/roles.decorator';
 import { ReferenceDataService } from './reference-data.service';
 
 @ApiTags('Reference Data')
@@ -33,8 +36,11 @@ export class ReferenceDataController {
   }
 
   @Post('land-categories')
-  @ApiOperation({ summary: 'Создать категорию земель' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  @ApiOperation({ summary: 'Создать категорию земель (только super_admin)' })
   @ApiResponse({ status: 201, description: 'Категория создана' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async createLandCategory(
     @Body() data: { name: string; code?: string; description?: string },
   ) {
@@ -51,8 +57,11 @@ export class ReferenceDataController {
   }
 
   @Post('permitted-uses')
-  @ApiOperation({ summary: 'Создать вид разрешенного использования' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  @ApiOperation({ summary: 'Создать ВРИ (только super_admin)' })
   @ApiResponse({ status: 201, description: 'ВРИ создан' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async createPermittedUse(
     @Body()
     data: {
@@ -74,8 +83,11 @@ export class ReferenceDataController {
   }
 
   @Post('marker-types')
-  @ApiOperation({ summary: 'Создать тип межевого знака' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  @ApiOperation({ summary: 'Создать тип межевого знака (только super_admin)' })
   @ApiResponse({ status: 201, description: 'Тип создан' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async createMarkerType(
     @Body()
     data: {
@@ -104,8 +116,11 @@ export class ReferenceDataController {
   }
 
   @Post('precision-standards')
-  @ApiOperation({ summary: 'Создать норматив точности' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  @ApiOperation({ summary: 'Создать норматив точности (только super_admin)' })
   @ApiResponse({ status: 201, description: 'Норматив создан' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async createPrecisionStandard(
     @Body()
     data: {

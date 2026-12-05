@@ -18,6 +18,8 @@ import { NSPDSearchService } from './nspd/nspd.search.service';
 import { NSPDTabService } from './nspd/nspd.tab.service';
 import { NSPDService } from './nspd.service';
 import { User } from '../users/entities/user.entity';
+import { S3StorageService } from 'src/common/services/s3-storage.service';
+import { TeamProject } from 'src/modules/teams/entities/team-project.entity';
 
 @Module({
   controllers: [ProjectController, NSPDController],
@@ -34,6 +36,7 @@ import { User } from '../users/entities/user.entity';
       LayerObject,
       Comment,
       Event,
+      TeamProject,
     ]),
   ],
   providers: [
@@ -42,6 +45,7 @@ import { User } from '../users/entities/user.entity';
     NSPDSearchService,
     NSPDTabService,
     NSPDService,
+    S3StorageService,
   ],
   exports: [
     ProjectService,
@@ -49,6 +53,7 @@ import { User } from '../users/entities/user.entity';
     NSPDSearchService,
     NSPDTabService,
     NSPDService,
+    S3StorageService,
   ],
 })
 export class ProjectModule {}

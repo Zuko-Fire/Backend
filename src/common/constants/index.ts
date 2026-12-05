@@ -132,3 +132,47 @@ export const DB = {
     UPDATED_AT: 'updated_at',
   },
 } as const;
+
+// ==================== PERMISSIONS (Flags Dictionary) ====================
+
+export const PERMISSIONS = {
+  // Projects
+  PROJECTS_CREATE: 'projects:create',
+  PROJECTS_READ: 'projects:read',
+  PROJECTS_UPDATE: 'projects:update',
+  PROJECTS_DELETE: 'projects:delete',
+  // Polygons
+  POLYGONS_CREATE: 'polygons:create',
+  POLYGONS_READ: 'polygons:read',
+  POLYGONS_UPDATE: 'polygons:update',
+  POLYGONS_DELETE: 'polygons:delete',
+  // Land Plots
+  LAND_PLOTS_CREATE: 'land_plots:create',
+  LAND_PLOTS_READ: 'land_plots:read',
+  LAND_PLOTS_UPDATE: 'land_plots:update',
+  LAND_PLOTS_DELETE: 'land_plots:delete',
+  // Maps
+  MAPS_READ: 'maps:read',
+  // Documents
+  DOCUMENTS_UPLOAD: 'documents:upload',
+  DOCUMENTS_READ: 'documents:read',
+  DOCUMENTS_DELETE: 'documents:delete',
+  // Users
+  USERS_MANAGE: 'users:manage',
+  // Reports
+  REPORTS_GENERATE: 'reports:generate',
+} as const;
+
+export const ALL_PERMISSIONS = Object.values(PERMISSIONS) as string[];
+
+// ==================== ROLES ====================
+
+export const ROLES = {
+  SUPER_ADMIN: 'super_admin',
+  ADMIN: 'admin',
+  EDITOR: 'editor',
+  VIEWER: 'viewer',
+  MANAGER: 'manager',
+} as const;
+
+export const ALL_ROLES = Object.values(ROLES) as string[];

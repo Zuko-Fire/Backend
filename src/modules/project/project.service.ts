@@ -48,6 +48,7 @@ import {
   STATUS_TRANSITIONS,
   DB,
 } from 'src/common/constants';
+import { TeamProject } from 'src/modules/teams/entities/team-project.entity';
 
 @Injectable()
 export class ProjectService {
@@ -65,6 +66,8 @@ export class ProjectService {
     private layerObjectRepo: Repository<LayerObject>,
     @InjectRepository(Comment) private commentRepo: Repository<Comment>,
     @InjectRepository(Event) private eventRepo: Repository<Event>,
+    @InjectRepository(TeamProject)
+    private teamProjectRepo: Repository<TeamProject>,
     private dataSource: DataSource,
   ) {}
 
@@ -701,10 +704,12 @@ export class ProjectService {
       throw new NotFoundException('Project not found');
     }
 
+    // 1. Владелец проекта всегда имеет доступ
     if ((project as any)[DB.PROJECT.OWNER_ID] === userId) {
       return true;
     }
 
+    // 2. Проверяем direct membership (project_members)
     const membership = await this.membersRepo.findOne({
       where: {
         projectId,
@@ -713,14 +718,28 @@ export class ProjectService {
     });
 
     if (
-      !membership ||
-      !membership.roleInProject ||
-      !allowedRoles.includes(membership.roleInProject)
+      membership &&
+      membership.roleInProject &&
+      allowedRoles.includes(membership.roleInProject)
     ) {
-      throw new ForbiddenException('Access denied to project');
+      return true;
     }
 
-    return true;
+    // 3. Проверяем доступ через команды (team → team_projects → project)
+    const teamAccess = await this.teamProjectRepo
+      .createQueryBuilder('tp')
+      .innerJoin('tp.team', 't')
+      .innerJoin('t.members', 'tm')
+      .where('tp.projectId = :projectId', { projectId })
+      .andWhere('tm.userId = :userId', { userId })
+      .andWhere('tm.role IN (:...roles)', { roles: allowedRoles })
+      .getOne();
+
+    if (teamAccess) {
+      return true;
+    }
+
+    throw new ForbiddenException('Access denied to project');
   }
 
   // ==================== Статус проекта (Workflow) ====================

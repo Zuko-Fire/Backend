@@ -12,6 +12,7 @@ import * as bcrypt from 'bcrypt';
 import { RegisterDto } from '../auth/dto/RegisterDto';
 import { CreateUserDto } from './dto/CreateUserDto';
 import { BCRYPT_SALT_ROUNDS } from 'src/common/constants';
+import { generatePassword } from 'src/common/utils/generate-password';
 
 @Injectable()
 export class UsersService {
@@ -103,5 +104,27 @@ export class UsersService {
     });
 
     return paginate(users, total, page, limit);
+  }
+
+  /**
+   * Генерирует новый пароль для пользователя и сохраняет его в БД
+   */
+  async generatePasswordForUser(userId: number) {
+    const user = await this.userRepo.findOne({ where: { id: userId } });
+    if (!user) {
+      throw new NotFoundException('User not found');
+    }
+
+    const plainPassword = generatePassword(12);
+    const hashedPassword = await this.hashPassword(plainPassword);
+
+    await this.userRepo.update(userId, { password: hashedPassword } as any);
+
+    return {
+      password: plainPassword,
+      userId: user.id,
+      email: user.email,
+      name: user.name,
+    };
   }
 }
