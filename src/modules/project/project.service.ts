@@ -48,6 +48,8 @@ import {
   STATUS_TRANSITIONS,
   DB,
 } from 'src/common/constants';
+import { TeamProject } from 'src/modules/teams/entities/team-project.entity';
+import { S3StorageService } from 'src/common/services/s3-storage.service';
 
 @Injectable()
 export class ProjectService {
@@ -65,7 +67,10 @@ export class ProjectService {
     private layerObjectRepo: Repository<LayerObject>,
     @InjectRepository(Comment) private commentRepo: Repository<Comment>,
     @InjectRepository(Event) private eventRepo: Repository<Event>,
+    @InjectRepository(TeamProject)
+    private teamProjectRepo: Repository<TeamProject>,
     private dataSource: DataSource,
+    private s3Service: S3StorageService,
   ) {}
 
   // ==================== Все проекты (только для админов) ====================
@@ -701,10 +706,12 @@ export class ProjectService {
       throw new NotFoundException('Project not found');
     }
 
+    // 1. Владелец проекта всегда имеет доступ
     if ((project as any)[DB.PROJECT.OWNER_ID] === userId) {
       return true;
     }
 
+    // 2. Проверяем direct membership (project_members)
     const membership = await this.membersRepo.findOne({
       where: {
         projectId,
@@ -713,14 +720,28 @@ export class ProjectService {
     });
 
     if (
-      !membership ||
-      !membership.roleInProject ||
-      !allowedRoles.includes(membership.roleInProject)
+      membership &&
+      membership.roleInProject &&
+      allowedRoles.includes(membership.roleInProject)
     ) {
-      throw new ForbiddenException('Access denied to project');
+      return true;
     }
 
-    return true;
+    // 3. Проверяем доступ через команды (team → team_projects → project)
+    const teamAccess = await this.teamProjectRepo
+      .createQueryBuilder('tp')
+      .innerJoin('tp.team', 't')
+      .innerJoin('t.members', 'tm')
+      .where('tp.projectId = :projectId', { projectId })
+      .andWhere('tm.userId = :userId', { userId })
+      .andWhere('tm.role IN (:...roles)', { roles: allowedRoles })
+      .getOne();
+
+    if (teamAccess) {
+      return true;
+    }
+
+    throw new ForbiddenException('Access denied to project');
   }
 
   // ==================== Статус проекта (Workflow) ====================
@@ -805,6 +826,7 @@ export class ProjectService {
       description?: string;
     },
     userId: number,
+    folder: string = `projects/${projectId}/documents`,
   ) {
     await this.checkProjectAccess(projectId, userId);
 
@@ -820,6 +842,37 @@ export class ProjectService {
     documentEntity.description = dto.description || null;
 
     return Document.save(documentEntity);
+  }
+
+  /**
+   * Загрузка файла через S3 и создание записи в БД
+   */
+  async uploadFileToProject(
+    projectId: number,
+    file: Express.Multer.File,
+    documentType: DocumentType,
+    userId: number,
+    customName?: string,
+    description?: string,
+  ) {
+    await this.checkProjectAccess(projectId, userId);
+
+    const folder = `projects/${projectId}/${documentType === DocumentType.PHOTO ? 'photos' : 'documents'}`;
+    const s3Result = await this.s3Service.uploadFile(file, folder, customName);
+
+    const documentEntity = new Document();
+    documentEntity.name = customName || file.originalname;
+    documentEntity.type = documentType;
+    documentEntity.filePath = s3Result.url;
+    documentEntity.fileSize = s3Result.size;
+    documentEntity.mimeType = s3Result.mimeType;
+    documentEntity.project_id = projectId;
+    documentEntity.land_plot_id = null;
+    documentEntity.uploaded_by = userId;
+    documentEntity.description = description || null;
+
+    const saved = await Document.save(documentEntity);
+    return { ...saved, s3Key: s3Result.key };
   }
 
   async getProjectDocuments(projectId: number, userId: number) {

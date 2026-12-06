@@ -2,6 +2,7 @@ import {
   Injectable,
   UnauthorizedException,
   BadRequestException,
+  NotFoundException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { UsersService } from '../users/users.service';
@@ -18,6 +19,9 @@ import {
   COOKIE_NAME,
   COOKIE_CONFIG,
 } from 'src/common/constants';
+import * as bcrypt from 'bcrypt';
+import { PasswordResetToken } from './entities/password-reset-token.entity';
+import { generatePassword } from 'src/common/utils/generate-password';
 
 /**
  * SQL upsert for refresh tokens
@@ -39,6 +43,8 @@ export class AuthService {
     private readonly configService: ConfigService,
     @InjectRepository(RefreshToken)
     private readonly refreshTokenRepo: Repository<RefreshToken>,
+    @InjectRepository(PasswordResetToken)
+    private readonly passwordResetTokenRepo: Repository<PasswordResetToken>,
   ) {
     this.COOKIE_DOMAIN = configService.get<string>('COOKIE_DOMAIN')!;
   }
@@ -254,5 +260,89 @@ export class AuthService {
 
     const [, value] = refreshTokenCookie.split('=');
     return { refresh_token: value };
+  }
+
+  // ==================== Password Reset ====================
+
+  /**
+   * Запрос на сброс пароля: генерирует новый пароль и токен, сохраняет в БД
+   */
+  async forgotPassword(email: string) {
+    const user = await this.usersService.findByUsername(email);
+    if (!user) {
+      // Не раскрываем факт существования пользователя
+      return {
+        message: 'Если пользователь с таким email найден, на него будет отправлен новый пароль',
+      };
+    }
+
+    const plainPassword = generatePassword(12);
+    const hashedPassword = await bcrypt.hash(plainPassword, 10);
+
+    // Сохраняем новый пароль в БД
+    await this.usersService['userRepo'].update(user.id!, { password: hashedPassword } as any);
+
+    // Генерируем токен для сброса пароля (если пользователь захочет установить свой)
+    const token = this.jwtService.sign(
+      { sub: user.id!, email, type: 'password-reset' },
+      { expiresIn: '1h' },
+    );
+
+    // Сохраняем токен в БД
+    await this.passwordResetTokenRepo.save({
+      token,
+      userId: user.id!,
+      expiresAt: new Date(Date.now() + 60 * 60 * 1000), // 1 час
+      used: false,
+    });
+
+    // TODO: Отправить email с новым паролем и токеном
+    // В разработке — возвращаем пароль в ответе
+    return {
+      message: 'Новый пароль сгенерирован. Проверьте email.',
+      newPassword: plainPassword,
+      resetToken: token,
+    };
+  }
+
+  /**
+   * Сброс пароля по токену — устанавливает новый пароль
+   */
+  async resetPassword(token: string, newPassword: string) {
+    // Проверяем токен
+    let decoded: any;
+    try {
+      decoded = this.jwtService.verify(token);
+      if (decoded.type !== 'password-reset') {
+        throw new BadRequestException('Недействительный токен');
+      }
+    } catch {
+      throw new BadRequestException('Недействительный или истёкший токен');
+    }
+
+    // Проверяем токен в БД
+    const storedToken = await this.passwordResetTokenRepo.findOne({
+      where: { token, used: false },
+    });
+    if (!storedToken) {
+      throw new BadRequestException('Токен не найден или уже использован');
+    }
+    if (storedToken.expiresAt < new Date()) {
+      throw new BadRequestException('Токен истёк');
+    }
+
+    // Устанавливаем новый пароль
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    await this.usersService['userRepo'].update(storedToken.userId, {
+      password: hashedPassword,
+    } as any);
+
+    // Помечаем токен как использованный
+    storedToken.used = true;
+    await this.passwordResetTokenRepo.save(storedToken);
+
+    return {
+      message: 'Пароль успешно изменён',
+    };
   }
 }

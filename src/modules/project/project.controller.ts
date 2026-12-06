@@ -13,7 +13,13 @@ import {
   HttpStatus,
   BadRequestException,
   Req,
+  UploadedFile,
+  UseInterceptors,
+  ParseFilePipe,
+  MaxFileSizeValidator,
+  FileTypeValidator,
 } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Roles } from 'src/common/decorators/auth/roles.decorator';
 import { RolesGuard } from 'src/common/guards/auth/roles.guard';
 import {
@@ -58,13 +64,18 @@ import { DocumentType } from './entities/document.entity';
 import { Document } from './entities/document.entity';
 import { User } from 'src/common/decorators/auth/user.decorator';
 import { UserDto } from '../users/dto/UserDto';
+import { S3StorageService } from 'src/common/services/s3-storage.service';
+import { multerOptions, documentFileFilter, photoFileFilter } from 'src/common/utils/multer-config';
 
 @ApiTags('Projects')
 @ApiBearerAuth('access-token')
 @Controller('projects')
 @UseGuards(JwtAuthGuard)
 export class ProjectController {
-  constructor(private projectsService: ProjectService) {}
+  constructor(
+    private projectsService: ProjectService,
+    private s3Service: S3StorageService,
+  ) {}
 
   // ==================== 🎯 ГЛАВНЫЙ ЭНДПОИНТ: Доступные проекты ====================
 
@@ -173,6 +184,8 @@ export class ProjectController {
   // ==================== Создать проект ====================
 
   @Post()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'super_admin')
   @ApiOperation({
     summary: 'Создать новый проект',
     description: 'Создаёт проект и назначает текущего пользователя владельцем',
@@ -191,10 +204,11 @@ export class ProjectController {
   // ==================== Обновить проект ====================
 
   @Put(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @ApiOperation({
-    summary: 'Обновить проект',
-    description:
-      'Обновляет информацию о проекте (только владелец или редактор)',
+    summary: 'Обновить проект (только super_admin)',
+    description: 'Обновляет информацию о проекте — только super_admin',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiBody({ type: UpdateProjectDto })
@@ -204,7 +218,7 @@ export class ProjectController {
     type: ProjectResponseDto,
   })
   @ApiResponse({ status: 404, description: 'Проект не найден' })
-  @ApiResponse({ status: 403, description: 'Нет прав на редактирование' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async update(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateProjectDto,
@@ -216,15 +230,17 @@ export class ProjectController {
   // ==================== Удалить проект ====================
 
   @Delete(':id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Удалить проект',
-    description: 'Мягкое удаление проекта (soft delete)',
+    summary: 'Удалить проект (только super_admin)',
+    description: 'Мягкое удаление проекта — только super_admin',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiResponse({ status: 204, description: 'Проект удалён' })
   @ApiResponse({ status: 404, description: 'Проект не найден' })
-  @ApiResponse({ status: 403, description: 'Нет прав на удаление' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async remove(@Param('id', ParseIntPipe) id: number, @User() user: UserDto) {
     return this.projectsService.remove(id, user.id!);
   }
@@ -252,8 +268,10 @@ export class ProjectController {
 
   @ApiTags('Polygons')
   @Post(':id/polygons')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'super_admin')
   @ApiOperation({
-    summary: 'Создать полигон',
+    summary: 'Создать полигон (admin/super_admin)',
     description: 'Добавляет новый полигон к проекту с GeoJSON координатами',
   })
   @ApiParam({ name: 'id', type: Number, description: 'ID проекта', example: 1 })
@@ -265,7 +283,7 @@ export class ProjectController {
   })
   @ApiResponse({ status: 400, description: 'Некорректный GeoJSON' })
   @ApiResponse({ status: 404, description: 'Проект не найден' })
-  @ApiResponse({ status: 403, description: 'Нет прав' })
+  @ApiResponse({ status: 403, description: 'Доступ только для админов' })
   async createPolygon(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: CreatePolygonDto,
@@ -301,9 +319,11 @@ export class ProjectController {
 
   @ApiTags('Polygons')
   @Put('polygons/:polygonId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @ApiOperation({
-    summary: 'Обновить полигон',
-    description: 'Обновляет координаты или название полигона',
+    summary: 'Обновить полигон (только super_admin)',
+    description: 'Обновляет координаты или название полигона — только super_admin',
   })
   @ApiParam({ name: 'polygonId', type: Number, example: 1 })
   @ApiBody({ type: UpdatePolygonDto })
@@ -312,7 +332,7 @@ export class ProjectController {
     description: 'Полигон обновлён',
     type: PolygonResponseDto,
   })
-  @ApiResponse({ status: 403, description: 'Нет прав' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async updatePolygon(
     @Param('polygonId', ParseIntPipe) polygonId: number,
     @Body() dto: UpdatePolygonDto,
@@ -323,15 +343,17 @@ export class ProjectController {
 
   @ApiTags('Polygons')
   @Delete('polygons/:polygonId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Удалить полигон',
-    description: 'Мягкое удаление полигона',
+    summary: 'Удалить полигон (только super_admin)',
+    description: 'Мягкое удаление полигона — только super_admin',
   })
   @ApiParam({ name: 'polygonId', type: Number, example: 1 })
   @ApiResponse({ status: 204, description: 'Полигон удалён' })
   @ApiResponse({ status: 404, description: 'Полигон не найден' })
-  @ApiResponse({ status: 403, description: 'Нет прав' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async removePolygon(
     @Param('polygonId', ParseIntPipe) polygonId: number,
     @User() user: UserDto,
@@ -433,8 +455,10 @@ export class ProjectController {
 
   @ApiTags('LandPlots')
   @Post('land-plots')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'super_admin')
   @ApiOperation({
-    summary: 'Создать земельный участок',
+    summary: 'Создать земельный участок (admin/super_admin)',
     description: 'Добавляет новый земельный участок в систему',
   })
   @ApiBody({ type: CreateLandPlotDto })
@@ -492,10 +516,10 @@ export class ProjectController {
   @ApiTags('Project Members')
   @Post(':id/members')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('admin', 'super_admin')
+  @Roles('super_admin')
   @ApiOperation({
-    summary: 'Добавить участника в проект',
-    description: 'Только админы могут добавлять участников в проект',
+    summary: 'Добавить участника в проект (только super_admin)',
+    description: 'Только super_admin могут добавлять участников в проект',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiBody({ type: AddMemberDto })
@@ -505,7 +529,7 @@ export class ProjectController {
     type: ProjectMemberResponseDto,
   })
   @ApiResponse({ status: 409, description: 'Пользователь уже в проекте' })
-  @ApiResponse({ status: 403, description: 'Доступ только для админов' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async addMember(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: AddMemberDto,
@@ -517,17 +541,17 @@ export class ProjectController {
   @ApiTags('Project Members')
   @Delete(':id/members/:userId')
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles('admin', 'super_admin')
+  @Roles('super_admin')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Удалить участника из проекта',
-    description: 'Только админы могут удалять участников из проекта',
+    summary: 'Удалить участника из проекта (только super_admin)',
+    description: 'Только super_admin могут удалять участников из проекта',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiParam({ name: 'userId', type: Number, example: 5 })
   @ApiResponse({ status: 204, description: 'Участник удалён' })
   @ApiResponse({ status: 404, description: 'Участник не найден' })
-  @ApiResponse({ status: 403, description: 'Доступ только для админов' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async removeMember(
     @Param('id', ParseIntPipe) id: number,
     @Param('userId', ParseIntPipe) userId: number,
@@ -559,8 +583,10 @@ export class ProjectController {
 
   @ApiTags('Map Views')
   @Post(':id/map-views')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'super_admin')
   @ApiOperation({
-    summary: 'Сохранить вид карты',
+    summary: 'Сохранить вид карты (admin/super_admin)',
     description: 'Сохраняет текущий вид карты (центр и зум) для пользователя',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
@@ -582,10 +608,12 @@ export class ProjectController {
 
   @ApiTags('Project Status')
   @Put(':id/status')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @ApiOperation({
-    summary: 'Изменить статус проекта',
+    summary: 'Изменить статус проекта (только super_admin)',
     description:
-      'Управление жизненным циклом проекта: черновик → на проверке → утверждён/возвращён',
+      'Управление жизненным циклом проекта — только super_admin',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiBody({
@@ -598,6 +626,7 @@ export class ProjectController {
   })
   @ApiResponse({ status: 200, description: 'Статус изменён' })
   @ApiResponse({ status: 400, description: 'Недопустимый переход статуса' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async updateStatus(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: { status: ProjectStatus },
@@ -625,13 +654,19 @@ export class ProjectController {
 
   @ApiTags('Documents')
   @Post(':id/documents')
-  @ApiOperation({ summary: 'Загрузить документ в проект' })
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'super_admin')
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiOperation({
+    summary: 'Загрузить документ в проект (S3)',
+    description: 'Загружает документ в S3 и создаёт запись в БД',
+  })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiBody({
     schema: {
       type: 'object',
       properties: {
-        name: { type: 'string' },
+        name: { type: 'string', description: 'Имя файла (опционально, берётся из загруженного файла)' },
         type: {
           type: 'string',
           enum: [
@@ -644,32 +679,46 @@ export class ProjectController {
             'other',
           ],
         },
-        filePath: { type: 'string' },
-        fileSize: { type: 'number', nullable: true },
-        mimeType: { type: 'string', nullable: true },
         description: { type: 'string', nullable: true },
       },
     },
   })
   @ApiResponse({
     status: 201,
-    description: 'Документ загружен',
+    description: 'Документ загружен в S3',
     type: DocumentResponseDto,
   })
+  @ApiResponse({ status: 400, description: 'Ошибка загрузки файла' })
+  @ApiResponse({ status: 403, description: 'Доступ только для админов' })
   async uploadDocument(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIntPipe) projectId: number,
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [
+          new FileTypeValidator({
+            fileType: '.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|csv|dxf|xml|jpeg|jpg|png|gif|webp|svg)$',
+          }),
+          new MaxFileSizeValidator({ maxSize: 50 * 1024 * 1024 }), // 50 MB
+        ],
+      }),
+    )
+    file: Express.Multer.File,
     @Body()
     dto: {
-      name: string;
-      type: DocumentType;
-      filePath: string;
-      fileSize?: number;
-      mimeType?: string;
+      type?: DocumentType;
       description?: string;
     },
     @User() user: UserDto,
   ) {
-    return this.projectsService.uploadDocument(id, dto, user.id!);
+    const documentType = dto.type || DocumentType.OTHER;
+    return this.projectsService.uploadFileToProject(
+      projectId,
+      file,
+      documentType,
+      user.id!,
+      undefined,
+      dto.description,
+    );
   }
 
   @ApiTags('Documents')
@@ -706,10 +755,13 @@ export class ProjectController {
 
   @ApiTags('Documents')
   @Delete('documents/:documentId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Удалить документ' })
+  @ApiOperation({ summary: 'Удалить документ (только super_admin)' })
   @ApiParam({ name: 'documentId', type: Number, example: 1 })
   @ApiResponse({ status: 204, description: 'Документ удалён' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async deleteDocument(
     @Param('documentId', ParseIntPipe) documentId: number,
     @User() user: UserDto,
@@ -740,13 +792,16 @@ export class ProjectController {
 
   @ApiTags('Layer Folders')
   @Post(':id/folders')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'super_admin')
   @ApiOperation({
-    summary: 'Создать папку/слой',
+    summary: 'Создать папку/слой (admin/super_admin)',
     description: 'Добавляет новую папку или слой в иерархию проекта',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiBody({ type: CreateLayerFolderDto })
   @ApiResponse({ status: 201, description: 'Папка создана' })
+  @ApiResponse({ status: 403, description: 'Доступ только для админов' })
   async createLayerFolder(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: CreateLayerFolderDto,
@@ -757,13 +812,16 @@ export class ProjectController {
 
   @ApiTags('Layer Folders')
   @Put('folders/:folderId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @ApiOperation({
-    summary: 'Обновить папку/слой',
+    summary: 'Обновить папку/слой (только super_admin)',
     description: 'Обновляет название, порядок, видимость папки или слоя',
   })
   @ApiParam({ name: 'folderId', type: Number, example: 1 })
   @ApiBody({ type: UpdateLayerFolderDto })
   @ApiResponse({ status: 200, description: 'Папка обновлена' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async updateLayerFolder(
     @Param('folderId', ParseIntPipe) folderId: number,
     @Body() dto: UpdateLayerFolderDto,
@@ -774,13 +832,16 @@ export class ProjectController {
 
   @ApiTags('Layer Folders')
   @Delete('folders/:folderId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Удалить папку/слой',
+    summary: 'Удалить папку/слой (только super_admin)',
     description: 'Удаляет папку и все вложенные папки/слои',
   })
   @ApiParam({ name: 'folderId', type: Number, example: 1 })
   @ApiResponse({ status: 204, description: 'Папка удалена' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async removeLayerFolder(
     @Param('folderId', ParseIntPipe) folderId: number,
     @User() user: UserDto,
@@ -811,13 +872,16 @@ export class ProjectController {
 
   @ApiTags('Comments')
   @Post(':id/comments')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'super_admin')
   @ApiOperation({
-    summary: 'Добавить комментарий на карту',
+    summary: 'Добавить комментарий на карту (admin/super_admin)',
     description: 'Создаёт точку на карте с текстом замечания',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiBody({ type: CreateCommentDto })
   @ApiResponse({ status: 201, description: 'Комментарий создан' })
+  @ApiResponse({ status: 403, description: 'Доступ только для админов' })
   async createComment(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: CreateCommentDto,
@@ -828,13 +892,16 @@ export class ProjectController {
 
   @ApiTags('Comments')
   @Put('comments/:commentId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @ApiOperation({
-    summary: 'Обновить комментарий',
+    summary: 'Обновить комментарий (только super_admin)',
     description: 'Изменяет текст, координаты или статус комментария',
   })
   @ApiParam({ name: 'commentId', type: Number, example: 1 })
   @ApiBody({ type: UpdateCommentDto })
   @ApiResponse({ status: 200, description: 'Комментарий обновлён' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async updateComment(
     @Param('commentId', ParseIntPipe) commentId: number,
     @Body() dto: UpdateCommentDto,
@@ -845,10 +912,13 @@ export class ProjectController {
 
   @ApiTags('Comments')
   @Delete('comments/:commentId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Удалить комментарий' })
+  @ApiOperation({ summary: 'Удалить комментарий (только super_admin)' })
   @ApiParam({ name: 'commentId', type: Number, example: 1 })
   @ApiResponse({ status: 204, description: 'Комментарий удалён' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async removeComment(
     @Param('commentId', ParseIntPipe) commentId: number,
     @User() user: UserDto,
@@ -879,13 +949,16 @@ export class ProjectController {
 
   @ApiTags('Events')
   @Post(':id/events')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'super_admin')
   @ApiOperation({
-    summary: 'Создать событие',
+    summary: 'Создать событие (admin/super_admin)',
     description: 'Добавляет заметку, дедлайн или веху в проект',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiBody({ type: CreateEventDto })
   @ApiResponse({ status: 201, description: 'Событие создано' })
+  @ApiResponse({ status: 403, description: 'Доступ только для админов' })
   async createEvent(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: CreateEventDto,
@@ -896,13 +969,16 @@ export class ProjectController {
 
   @ApiTags('Events')
   @Put('events/:eventId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @ApiOperation({
-    summary: 'Обновить событие',
+    summary: 'Обновить событие (только super_admin)',
     description: 'Изменяет заголовок, описание, дедлайн или статус события',
   })
   @ApiParam({ name: 'eventId', type: Number, example: 1 })
   @ApiBody({ type: UpdateEventDto })
   @ApiResponse({ status: 200, description: 'Событие обновлено' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async updateEvent(
     @Param('eventId', ParseIntPipe) eventId: number,
     @Body() dto: UpdateEventDto,
@@ -913,10 +989,13 @@ export class ProjectController {
 
   @ApiTags('Events')
   @Delete('events/:eventId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @HttpCode(HttpStatus.NO_CONTENT)
-  @ApiOperation({ summary: 'Удалить событие' })
+  @ApiOperation({ summary: 'Удалить событие (только super_admin)' })
   @ApiParam({ name: 'eventId', type: Number, example: 1 })
   @ApiResponse({ status: 204, description: 'Событие удалено' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async removeEvent(
     @Param('eventId', ParseIntPipe) eventId: number,
     @User() user: UserDto,
@@ -948,14 +1027,17 @@ export class ProjectController {
 
   @ApiTags('Layer Objects')
   @Post('layers/:layerFolderId/objects')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'super_admin')
   @ApiOperation({
-    summary: 'Добавить объект на слой',
+    summary: 'Добавить объект на слой (admin/super_admin)',
     description:
       'Добавляет полигон как объект на слой/папку (как добавление фигуры на слой в Figma/Photoshop)',
   })
   @ApiParam({ name: 'layerFolderId', type: Number, example: 1 })
   @ApiBody({ type: CreateLayerObjectDto })
   @ApiResponse({ status: 201, description: 'Объект добавлен на слой' })
+  @ApiResponse({ status: 403, description: 'Доступ только для админов' })
   async createLayerObject(
     @Param('layerFolderId', ParseIntPipe) layerFolderId: number,
     @Body() dto: CreateLayerObjectDto,
@@ -970,14 +1052,17 @@ export class ProjectController {
 
   @ApiTags('Layer Objects')
   @Put('layer-objects/:layerObjectId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @ApiOperation({
-    summary: 'Обновить свойства объекта на слое',
+    summary: 'Обновить объект слоя (только super_admin)',
     description:
       'Изменяет имя, видимость, прозрачность, порядок объекта на слое',
   })
   @ApiParam({ name: 'layerObjectId', type: Number, example: 1 })
   @ApiBody({ type: UpdateLayerObjectDto })
   @ApiResponse({ status: 200, description: 'Объект обновлён' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async updateLayerObject(
     @Param('layerObjectId', ParseIntPipe) layerObjectId: number,
     @Body() dto: UpdateLayerObjectDto,
@@ -992,14 +1077,17 @@ export class ProjectController {
 
   @ApiTags('Layer Objects')
   @Delete('layer-objects/:layerObjectId')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
-    summary: 'Удалить объект со слоя',
+    summary: 'Удалить объект со слоя (только super_admin)',
     description:
       'Удаляет полигон со слоя (не удаляет сам полигон из проекта)',
   })
   @ApiParam({ name: 'layerObjectId', type: Number, example: 1 })
   @ApiResponse({ status: 204, description: 'Объект удалён со слоя' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async removeLayerObject(
     @Param('layerObjectId', ParseIntPipe) layerObjectId: number,
     @User() user: UserDto,
@@ -1031,8 +1119,10 @@ export class ProjectController {
 
   @ApiTags('LandPlots')
   @Put('land-plots/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
   @ApiOperation({
-    summary: 'Редактировать земельный участок',
+    summary: 'Редактировать земельный участок (только super_admin)',
     description: 'Обновляет все поля земельного участка',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
@@ -1042,6 +1132,7 @@ export class ProjectController {
     description: 'Участок обновлён',
     type: LandPlotResponseDto,
   })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
   async updateLandPlot(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: UpdateLandPlotDto,
@@ -1154,5 +1245,137 @@ export class ProjectController {
       body.coordinates,
       body.excludePolygonId,
     );
+  }
+
+  // ==================== FILE UPLOAD (S3) ====================
+
+  /**
+   * Альтернативный endpoint для загрузки документов (с валидацией типов файлов)
+   */
+  @ApiTags('File Upload')
+  @Post(':id/upload-document')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'super_admin')
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiOperation({
+    summary: 'Загрузить документ в проект (S3)',
+    description: 'Загружает документ в S3 и создаёт запись в БД. Допустимые типы: PDF, DOC, DOCX, XLS, XLSX, TXT',
+  })
+  @ApiParam({ name: 'id', type: Number, example: 1 })
+  @ApiResponse({
+    status: 201,
+    description: 'Документ загружен',
+  })
+  @ApiResponse({ status: 400, description: 'Ошибка загрузки файла' })
+  @ApiResponse({ status: 403, description: 'Доступ только для админов' })
+  async uploadDocumentFile(
+    @Param('id', ParseIntPipe) projectId: number,
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [new FileTypeValidator({ fileType: '.(pdf|doc|docx|xls|xlsx|txt)$' })],
+      }),
+    )
+    file: Express.Multer.File,
+    @Body() dto: { description?: string },
+    @User() user: UserDto,
+  ) {
+    return this.projectsService.uploadFileToProject(
+      projectId,
+      file,
+      DocumentType.OTHER,
+      user.id!,
+      undefined,
+      dto.description,
+    );
+  }
+
+  /**
+   * Альтернативный endpoint для загрузки фото (с валидацией типов файлов)
+   */
+  @ApiTags('File Upload')
+  @Post(':id/upload-photo')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('admin', 'super_admin')
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiOperation({
+    summary: 'Загрузить фото в проект (S3)',
+    description: 'Загружает фото в S3 и создаёт запись в БД. Допустимые типы: JPG, PNG, GIF, WEBP. Макс. размер: 10MB',
+  })
+  @ApiParam({ name: 'id', type: Number, example: 1 })
+  @ApiResponse({
+    status: 201,
+    description: 'Фото загружено',
+  })
+  @ApiResponse({ status: 400, description: 'Ошибка загрузки файла' })
+  @ApiResponse({ status: 403, description: 'Доступ только для админов' })
+  async uploadPhoto(
+    @Param('id', ParseIntPipe) projectId: number,
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [
+          new FileTypeValidator({ fileType: '.(jpeg|jpg|png|gif|webp)$' }),
+          new MaxFileSizeValidator({ maxSize: 10 * 1024 * 1024 }), // 10 MB
+        ],
+      }),
+    )
+    file: Express.Multer.File,
+    @Body() dto: { description?: string },
+    @User() user: UserDto,
+  ) {
+    return this.projectsService.uploadFileToProject(
+      projectId,
+      file,
+      DocumentType.PHOTO,
+      user.id!,
+      undefined,
+      dto.description,
+    );
+  }
+
+  @ApiTags('File Upload')
+  @Get('documents/:documentId/download')
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({
+    summary: 'Получить presigned URL для скачивания документа',
+  })
+  @ApiParam({ name: 'documentId', type: Number, example: 1 })
+  @ApiResponse({ status: 200, description: 'URL получен' })
+  async getDownloadUrl(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @User() user: UserDto,
+  ) {
+    const document = await this.projectsService.getDocumentById(documentId, user.id!);
+    if (!document) {
+      throw new BadRequestException('Документ не найден');
+    }
+    // Извлекаем key из filePath (путь после bucket)
+    const key = document.filePath.split('/').slice(3).join('/');
+    const url = await this.s3Service.getDownloadUrl(key, 3600);
+    return { url, fileName: document.name };
+  }
+
+  @ApiTags('File Upload')
+  @Delete('documents/:documentId/file')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles('super_admin')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({
+    summary: 'Удалить файл из S3',
+    description: 'Удаляет файл из S3 и запись из БД',
+  })
+  @ApiParam({ name: 'documentId', type: Number, example: 1 })
+  @ApiResponse({ status: 204, description: 'Файл удалён' })
+  @ApiResponse({ status: 403, description: 'Доступ только для super_admin' })
+  async deleteDocumentFile(
+    @Param('documentId', ParseIntPipe) documentId: number,
+    @User() user: UserDto,
+  ) {
+    const document = await this.projectsService.getDocumentById(documentId, user.id!);
+    if (!document) {
+      throw new BadRequestException('Документ не найден');
+    }
+    const key = document.filePath.split('/').slice(3).join('/');
+    await this.s3Service.deleteFile(key);
+    await this.projectsService.deleteDocument(documentId, user.id!);
   }
 }

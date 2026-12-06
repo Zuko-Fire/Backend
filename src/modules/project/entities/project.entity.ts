@@ -57,7 +57,7 @@ export class Project {
   @UpdateDateColumn({ name: 'updatedAt' })
   updatedAt!: Date;
 
-  @DeleteDateColumn({ name: 'deleted_at' })
+  @DeleteDateColumn({ name: 'deletedAt' })
   deletedAt?: Date;
 
   @ManyToOne(() => User, (user) => user.ownedProjects)

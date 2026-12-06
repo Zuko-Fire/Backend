@@ -12,6 +12,7 @@ import * as bcrypt from 'bcrypt';
 import { RegisterDto } from '../auth/dto/RegisterDto';
 import { CreateUserDto } from './dto/CreateUserDto';
 import { BCRYPT_SALT_ROUNDS } from 'src/common/constants';
+import { generatePassword } from 'src/common/utils/generate-password';
 
 @Injectable()
 export class UsersService {
@@ -58,6 +59,10 @@ export class UsersService {
     return result;
   }
 
+  /**
+   * Создаёт пользователя с автоматически сгенерированным паролем.
+   * Возвращает plain password один раз — пользователь должен его сохранить.
+   */
   async createUser(dto: CreateUserDto) {
     // Check if email already exists
     const existing = await this.userRepo.findOne({
@@ -67,7 +72,9 @@ export class UsersService {
       throw new BadRequestException('Email already in use');
     }
 
-    const hashedPassword = await this.hashPassword(dto.password);
+    // Auto-generate password
+    const plainPassword = generatePassword(12);
+    const hashedPassword = await this.hashPassword(plainPassword);
 
     const user = this.userRepo.create({
       email: dto.email,
@@ -81,7 +88,10 @@ export class UsersService {
 
     const saved = await this.userRepo.save(user);
     const { password: _, ...result } = saved;
-    return result;
+    return {
+      ...result,
+      password: plainPassword,
+    };
   }
 
   async findAllUsers(page = 1, limit = 10) {

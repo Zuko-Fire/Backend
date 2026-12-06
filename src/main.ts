@@ -8,8 +8,11 @@ import cookieParser from 'cookie-parser';
 import { BodyValidationPipe } from './common/pipes/body-validation.pipe';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  app.enableCors();
+  const app = await NestFactory.create(AppModule,{
+    cors: {
+      origin: '*', 
+    },
+  });
 
   // Swagger
   const config = new DocumentBuilder()

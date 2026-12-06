@@ -7,8 +7,10 @@ import { UsersModule } from './modules/users/users.module';
 import { ProjectModule } from './modules/project/project.module';
 import { ReferenceDataModule } from './modules/reference-data/reference-data.module';
 import { AiModule } from './modules/ai/ai.module';
+import { TeamsModule } from './modules/teams/teams.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
+import { S3StorageService } from './common/services/s3-storage.service';
 
 @Module({
   imports: [
@@ -76,8 +78,9 @@ import { AppService } from './app.service';
     ProjectModule,
     ReferenceDataModule,
     AiModule,
+    TeamsModule,
   ],
   controllers: [AppController],
-  providers: [AppService],
+  providers: [AppService, S3StorageService],
 })
 export class AppModule {}
