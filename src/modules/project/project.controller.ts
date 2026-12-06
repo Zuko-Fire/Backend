@@ -656,13 +656,17 @@ export class ProjectController {
   @Post(':id/documents')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles('admin', 'super_admin')
-  @ApiOperation({ summary: 'Загрузить документ в проект (admin/super_admin)' })
+  @UseInterceptors(FileInterceptor('file'))
+  @ApiOperation({
+    summary: 'Загрузить документ в проект (S3)',
+    description: 'Загружает документ в S3 и создаёт запись в БД',
+  })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiBody({
     schema: {
       type: 'object',
       properties: {
-        name: { type: 'string' },
+        name: { type: 'string', description: 'Имя файла (опционально, берётся из загруженного файла)' },
         type: {
           type: 'string',
           enum: [
@@ -675,33 +679,46 @@ export class ProjectController {
             'other',
           ],
         },
-        filePath: { type: 'string' },
-        fileSize: { type: 'number', nullable: true },
-        mimeType: { type: 'string', nullable: true },
         description: { type: 'string', nullable: true },
       },
     },
   })
   @ApiResponse({
     status: 201,
-    description: 'Документ загружен',
+    description: 'Документ загружен в S3',
     type: DocumentResponseDto,
   })
+  @ApiResponse({ status: 400, description: 'Ошибка загрузки файла' })
   @ApiResponse({ status: 403, description: 'Доступ только для админов' })
   async uploadDocument(
-    @Param('id', ParseIntPipe) id: number,
+    @Param('id', ParseIntPipe) projectId: number,
+    @UploadedFile(
+      new ParseFilePipe({
+        validators: [
+          new FileTypeValidator({
+            fileType: '.(pdf|doc|docx|xls|xlsx|ppt|pptx|txt|csv|dxf|xml|jpeg|jpg|png|gif|webp|svg)$',
+          }),
+          new MaxFileSizeValidator({ maxSize: 50 * 1024 * 1024 }), // 50 MB
+        ],
+      }),
+    )
+    file: Express.Multer.File,
     @Body()
     dto: {
-      name: string;
-      type: DocumentType;
-      filePath: string;
-      fileSize?: number;
-      mimeType?: string;
+      type?: DocumentType;
       description?: string;
     },
     @User() user: UserDto,
   ) {
-    return this.projectsService.uploadDocument(id, dto, user.id!);
+    const documentType = dto.type || DocumentType.OTHER;
+    return this.projectsService.uploadFileToProject(
+      projectId,
+      file,
+      documentType,
+      user.id!,
+      undefined,
+      dto.description,
+    );
   }
 
   @ApiTags('Documents')
@@ -1232,6 +1249,9 @@ export class ProjectController {
 
   // ==================== FILE UPLOAD (S3) ====================
 
+  /**
+   * Альтернативный endpoint для загрузки документов (с валидацией типов файлов)
+   */
   @ApiTags('File Upload')
   @Post(':id/upload-document')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -1239,7 +1259,7 @@ export class ProjectController {
   @UseInterceptors(FileInterceptor('file'))
   @ApiOperation({
     summary: 'Загрузить документ в проект (S3)',
-    description: 'Загружает документ в S3 и создаёт запись в БД',
+    description: 'Загружает документ в S3 и создаёт запись в БД. Допустимые типы: PDF, DOC, DOCX, XLS, XLSX, TXT',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiResponse({
@@ -1256,21 +1276,22 @@ export class ProjectController {
       }),
     )
     file: Express.Multer.File,
-    @Body() dto: { name?: string; description?: string; landPlotId?: number },
+    @Body() dto: { description?: string },
     @User() user: UserDto,
   ) {
-    const result = await this.s3Service.uploadFile(file, `projects/${projectId}/documents`, dto.name);
-    const document = await this.projectsService.uploadDocument(projectId, {
-      name: dto.name || file.originalname,
-      type: DocumentType.OTHER,
-      filePath: result.url,
-      fileSize: result.size,
-      mimeType: result.mimeType,
-      description: dto.description,
-    }, user.id!);
-    return { ...document, s3Key: result.key };
+    return this.projectsService.uploadFileToProject(
+      projectId,
+      file,
+      DocumentType.OTHER,
+      user.id!,
+      undefined,
+      dto.description,
+    );
   }
 
+  /**
+   * Альтернативный endpoint для загрузки фото (с валидацией типов файлов)
+   */
   @ApiTags('File Upload')
   @Post(':id/upload-photo')
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -1278,7 +1299,7 @@ export class ProjectController {
   @UseInterceptors(FileInterceptor('file'))
   @ApiOperation({
     summary: 'Загрузить фото в проект (S3)',
-    description: 'Загружает фото в S3 и создаёт запись в БД',
+    description: 'Загружает фото в S3 и создаёт запись в БД. Допустимые типы: JPG, PNG, GIF, WEBP. Макс. размер: 10MB',
   })
   @ApiParam({ name: 'id', type: Number, example: 1 })
   @ApiResponse({
@@ -1298,19 +1319,17 @@ export class ProjectController {
       }),
     )
     file: Express.Multer.File,
-    @Body() dto: { name?: string; description?: string; landPlotId?: number },
+    @Body() dto: { description?: string },
     @User() user: UserDto,
   ) {
-    const result = await this.s3Service.uploadFile(file, `projects/${projectId}/photos`, dto.name);
-    const document = await this.projectsService.uploadDocument(projectId, {
-      name: dto.name || file.originalname,
-      type: DocumentType.PHOTO,
-      filePath: result.url,
-      fileSize: result.size,
-      mimeType: result.mimeType,
-      description: dto.description,
-    }, user.id!);
-    return { ...document, s3Key: result.key };
+    return this.projectsService.uploadFileToProject(
+      projectId,
+      file,
+      DocumentType.PHOTO,
+      user.id!,
+      undefined,
+      dto.description,
+    );
   }
 
   @ApiTags('File Upload')

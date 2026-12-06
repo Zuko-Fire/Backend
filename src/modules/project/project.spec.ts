@@ -1,5 +1,5 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { Project } from './project';
+import { Project } from './entities/project.entity';
 
 describe('Project', () => {
   let provider: Project;

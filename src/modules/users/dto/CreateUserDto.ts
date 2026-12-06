@@ -1,8 +1,7 @@
 import {
   IsEmail,
-  MinLength,
-  IsOptional,
   IsString,
+  IsOptional,
   IsArray,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
@@ -10,19 +9,11 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 export class CreateUserDto {
   @ApiProperty({ description: 'User email', example: 'user@example.com' })
   @IsEmail()
-  email: string;
+  email!: string;
 
   @ApiProperty({ description: 'User full name', example: 'John Doe' })
   @IsString()
-  name: string;
-
-  @ApiProperty({
-    description: 'Password - minimum 6 characters',
-    minLength: 6,
-    example: 'password1234',
-  })
-  @MinLength(6)
-  password: string;
+  name!: string;
 
   @ApiPropertyOptional({
     description: 'User roles (default: ["viewer"])',
@@ -34,4 +25,27 @@ export class CreateUserDto {
   @IsArray()
   @IsString({ each: true })
   roles?: string[];
+}
+
+export class CreateUserResponseDto {
+  @ApiProperty({ description: 'Unique user identifier' })
+  id!: number;
+
+  @ApiProperty({ description: 'Email address' })
+  email!: string;
+
+  @ApiProperty({ description: 'Full name' })
+  name!: string;
+
+  @ApiProperty({ description: 'Active status' })
+  isActive!: boolean;
+
+  @ApiProperty({ description: 'Assigned roles', isArray: true })
+  roles!: string[];
+
+  @ApiProperty({ description: 'Generated plain password (shown once!)' })
+  password!: string;
+
+  @ApiProperty({ description: 'Creation timestamp' })
+  createdAt!: Date;
 }

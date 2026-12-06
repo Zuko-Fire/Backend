@@ -49,6 +49,7 @@ import {
   DB,
 } from 'src/common/constants';
 import { TeamProject } from 'src/modules/teams/entities/team-project.entity';
+import { S3StorageService } from 'src/common/services/s3-storage.service';
 
 @Injectable()
 export class ProjectService {
@@ -69,6 +70,7 @@ export class ProjectService {
     @InjectRepository(TeamProject)
     private teamProjectRepo: Repository<TeamProject>,
     private dataSource: DataSource,
+    private s3Service: S3StorageService,
   ) {}
 
   // ==================== Все проекты (только для админов) ====================
@@ -824,6 +826,7 @@ export class ProjectService {
       description?: string;
     },
     userId: number,
+    folder: string = `projects/${projectId}/documents`,
   ) {
     await this.checkProjectAccess(projectId, userId);
 
@@ -839,6 +842,37 @@ export class ProjectService {
     documentEntity.description = dto.description || null;
 
     return Document.save(documentEntity);
+  }
+
+  /**
+   * Загрузка файла через S3 и создание записи в БД
+   */
+  async uploadFileToProject(
+    projectId: number,
+    file: Express.Multer.File,
+    documentType: DocumentType,
+    userId: number,
+    customName?: string,
+    description?: string,
+  ) {
+    await this.checkProjectAccess(projectId, userId);
+
+    const folder = `projects/${projectId}/${documentType === DocumentType.PHOTO ? 'photos' : 'documents'}`;
+    const s3Result = await this.s3Service.uploadFile(file, folder, customName);
+
+    const documentEntity = new Document();
+    documentEntity.name = customName || file.originalname;
+    documentEntity.type = documentType;
+    documentEntity.filePath = s3Result.url;
+    documentEntity.fileSize = s3Result.size;
+    documentEntity.mimeType = s3Result.mimeType;
+    documentEntity.project_id = projectId;
+    documentEntity.land_plot_id = null;
+    documentEntity.uploaded_by = userId;
+    documentEntity.description = description || null;
+
+    const saved = await Document.save(documentEntity);
+    return { ...saved, s3Key: s3Result.key };
   }
 
   async getProjectDocuments(projectId: number, userId: number) {

@@ -59,6 +59,10 @@ export class UsersService {
     return result;
   }
 
+  /**
+   * Создаёт пользователя с автоматически сгенерированным паролем.
+   * Возвращает plain password один раз — пользователь должен его сохранить.
+   */
   async createUser(dto: CreateUserDto) {
     // Check if email already exists
     const existing = await this.userRepo.findOne({
@@ -68,7 +72,9 @@ export class UsersService {
       throw new BadRequestException('Email already in use');
     }
 
-    const hashedPassword = await this.hashPassword(dto.password);
+    // Auto-generate password
+    const plainPassword = generatePassword(12);
+    const hashedPassword = await this.hashPassword(plainPassword);
 
     const user = this.userRepo.create({
       email: dto.email,
@@ -82,7 +88,10 @@ export class UsersService {
 
     const saved = await this.userRepo.save(user);
     const { password: _, ...result } = saved;
-    return result;
+    return {
+      ...result,
+      password: plainPassword,
+    };
   }
 
   async findAllUsers(page = 1, limit = 10) {
@@ -104,27 +113,5 @@ export class UsersService {
     });
 
     return paginate(users, total, page, limit);
-  }
-
-  /**
-   * Генерирует новый пароль для пользователя и сохраняет его в БД
-   */
-  async generatePasswordForUser(userId: number) {
-    const user = await this.userRepo.findOne({ where: { id: userId } });
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
-
-    const plainPassword = generatePassword(12);
-    const hashedPassword = await this.hashPassword(plainPassword);
-
-    await this.userRepo.update(userId, { password: hashedPassword } as any);
-
-    return {
-      password: plainPassword,
-      userId: user.id,
-      email: user.email,
-      name: user.name,
-    };
   }
 }

@@ -1,4 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  ConflictException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, In } from 'typeorm';
 import { Permission } from 'src/modules/users/entities/permission.entity';
@@ -6,7 +10,7 @@ import { RolePermissions } from 'src/modules/users/entities/role-permissions.ent
 import { UserRoles } from 'src/modules/users/entities/user-roles.entity';
 
 /**
- * Сервис для проверки permission flags.
+ * Сервис для проверки и управления permission flags.
  * Позволяет проверять права на основе:
  * 1. Ролей пользователя (через role_permissions)
  * 2. Прямых флагов пользователя
@@ -133,5 +137,62 @@ export class PermissionsService {
    */
   async getAllPermissions(): Promise<{ id: number; name: string }[]> {
     return this.permissionRepo.find({ order: { name: 'ASC' } });
+  }
+
+  // ==================== Permissions CRUD ====================
+
+  /**
+   * Создаёт новый permission в словаре
+   */
+  async createPermission(name: string): Promise<Permission> {
+    // Check if permission with this name already exists
+    const existing = await this.permissionRepo.findOne({
+      where: { name },
+    });
+    if (existing) {
+      throw new ConflictException(`Permission "${name}" already exists`);
+    }
+
+    const permission = this.permissionRepo.create({ name });
+    return this.permissionRepo.save(permission);
+  }
+
+  /**
+   * Редактирует существующий permission
+   */
+  async updatePermission(
+    id: number,
+    newName: string,
+  ): Promise<Permission> {
+    const permission = await this.permissionRepo.findOne({ where: { id } });
+    if (!permission) {
+      throw new NotFoundException(`Permission with id ${id} not found`);
+    }
+
+    // Check if new name already exists (different from current)
+    const existing = await this.permissionRepo.findOne({
+      where: { name: newName },
+    });
+    if (existing && existing.id !== id) {
+      throw new ConflictException(`Permission "${newName}" already exists`);
+    }
+
+    permission.name = newName;
+    return this.permissionRepo.save(permission);
+  }
+
+  /**
+   * Удаляет permission из словаря
+   */
+  async deletePermission(id: number): Promise<void> {
+    const permission = await this.permissionRepo.findOne({ where: { id } });
+    if (!permission) {
+      throw new NotFoundException(`Permission with id ${id} not found`);
+    }
+
+    // Remove from role_permissions first (cascade)
+    await this.rolePermissionsRepo.delete({ permission_id: id });
+    // Delete the permission
+    await this.permissionRepo.delete(id);
   }
 }
